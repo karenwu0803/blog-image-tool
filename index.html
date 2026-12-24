@@ -119,6 +119,9 @@ body{
   border-color:#17BFAB;box-shadow:0 0 0 3px rgba(23,191,171,.10);
 }
 
+.field-hint{font-size:12px;color:#b45309}
+.size-warn{margin:16px 0 0}
+
 /* ── Checkbox ── */
 .chk-row{display:flex;align-items:center;gap:10px;margin-bottom:12px}
 .chk-row input[type=checkbox]{
@@ -265,20 +268,24 @@ body{
     <div class="options-row">
       <div class="opt-group">
         <label for="txtName">檔案名稱</label>
-        <input type="text" id="txtName" placeholder="輸入檔案名稱">
+        <input type="text" id="txtName" placeholder="例：taipei-101-night-view">
+        <span class="field-hint hidden" id="nameHint">這個檔名看不出圖片內容，建議改成簡短的描述</span>
       </div>
       <div class="opt-group">
         <label for="selFmt">輸出格式</label>
         <select id="selFmt">
-          <option value="original">保持原格式</option>
-          <option value="image/webp">WebP</option>
+          <option value="image/webp">WebP（建議）</option>
           <option value="image/jpeg">JPEG</option>
           <option value="image/png">PNG</option>
+          <option value="original">保持原格式</option>
         </select>
       </div>
     </div>
 
-    <div id="pngWarn" class="notice notice-amber hidden">PNG 為無損格式，無法透過降低品質來壓縮檔案大小。若超過 150KB，建議選擇 WebP 或 JPEG。</div>
+    <div class="opt-group">
+      <label for="txtAlt">替代文字（alt）</label>
+      <input type="text" id="txtAlt" placeholder="描述圖片內容，例：台北 101 夜景與信義區街道">
+    </div>
   </div>
 
   <!-- Preview -->
@@ -295,8 +302,10 @@ body{
       <span>大小：<span id="pvSize"></span></span>
       <span id="pvSaved"></span>
     </div>
+    <div id="sizeWarn" class="notice notice-amber size-warn hidden"></div>
     <div class="actions">
       <button class="btn btn-download" id="dlBtn">下載圖片</button>
+      <button class="btn btn-teal" id="copyBtn">複製 &lt;img&gt; 語法</button>
       <button class="btn btn-outline" id="resetBtn">處理另一張</button>
     </div>
   </div>
@@ -313,6 +322,12 @@ var MAX_BYTES = 150 * 1024;
 var MAX_FILE_SIZE = 20 * 1024 * 1024; // 20MB
 var MAX_DIMENSION = 8192; // Canvas safe limit
 var SHARPEN_STRENGTH = 0.4;
+var EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
+var GENERIC_NAME = /^(img|image|dsc|dscf|dscn|pxl|photo|screenshot|screen-shot|untitled|螢幕截圖|截圖|螢幕快照|未命名|下載)?[-\d]*(上午|下午|at|am|pm|[-\d])*$/;
+
+// Safari 不支援 WebP 編碼，toBlob 會默默輸出 PNG
+var CAN_WEBP = document.createElement('canvas').toDataURL('image/webp').indexOf('data:image/webp') === 0;
+var DEFAULT_FMT = CAN_WEBP ? 'image/webp' : 'image/jpeg';
 
 /* ───── State ───── */
 var state = {
@@ -338,11 +353,11 @@ function cacheDom() {
   var ids = [
     'logoInput','logoUploadBtn','logoRemoveBtn','logoBadge','logoThumb','logoStatus',
     'uploadZone','fileInput',
-    'optionsCard','origDim','origSize','origFmt','txtName','resizeNotice',
-    'chkSharpen','chkLogo','selFmt','pngWarn',
+    'optionsCard','origDim','origSize','origFmt','txtName','nameHint','txtAlt','resizeNotice',
+    'chkSharpen','chkLogo','selFmt',
     'previewCard','previewWrap','cvs','cropHint',
-    'pvDim','pvSize','pvSaved',
-    'dlBtn','resetBtn'
+    'pvDim','pvSize','pvSaved','sizeWarn',
+    'dlBtn','copyBtn','resetBtn'
   ];
   ids.forEach(function(id) { dom[id] = document.getElementById(id); });
   dom.ctx = dom.cvs.getContext('2d');
@@ -352,6 +367,12 @@ function cacheDom() {
 document.addEventListener('DOMContentLoaded', function() {
   cacheDom();
   bindEvents();
+  if (!CAN_WEBP) {
+    var opt = dom.selFmt.querySelector('option[value="image/webp"]');
+    opt.disabled = true;
+    opt.textContent = 'WebP（此瀏覽器不支援）';
+  }
+  dom.selFmt.value = DEFAULT_FMT;
   loadLogo();
 });
 
@@ -390,6 +411,8 @@ function bindEvents() {
   dom.chkSharpen.addEventListener('change', onOptChange);
   dom.chkLogo.addEventListener('change', onOptChange);
   dom.selFmt.addEventListener('change', onOptChange);
+  dom.txtName.addEventListener('input', refreshNameHint);
+  dom.txtName.addEventListener('change', function() { this.value = slugify(this.value); refreshNameHint(); });
 
   // Canvas drag (bind once)
   dom.previewWrap.addEventListener('mousedown', canvasDragStart);
@@ -397,6 +420,7 @@ function bindEvents() {
 
   // Actions
   dom.dlBtn.addEventListener('click', download);
+  dom.copyBtn.addEventListener('click', copyImgTag);
   dom.resetBtn.addEventListener('click', reset);
 }
 
@@ -499,28 +523,39 @@ function showOptions() {
   dom.origSize.textContent = fmtSize(state.srcFile.size);
   dom.origFmt.textContent = state.srcFile.type.split('/')[1].toUpperCase();
 
-  var raw = state.srcFile.name ? state.srcFile.name.replace(/\.[^.]+$/, '') : 'image_' + Date.now();
-  dom.txtName.value = raw;
+  dom.txtName.value = slugify((state.srcFile.name || '').replace(/\.[^.]+$/, ''));
+  refreshNameHint();
+  dom.txtAlt.value = '';
 
-  if (w >= TARGET_W) {
-    dom.resizeNotice.textContent = '原圖 ' + w + ' x ' + h + ' → 等比縮放填滿 ' + TARGET_W + ' x ' + TARGET_H;
-    var targetR = TARGET_W / TARGET_H;
-    var imgR = w / h;
-    if (Math.abs(imgR - targetR) < 0.02) {
-      state.needsCrop = false;
-    } else {
-      state.needsCrop = true;
-      state.cropOff = 0.5;
-      state.cropDir = imgR > targetR ? 'x' : 'y';
-      dom.cropHint.textContent =
-        state.cropDir === 'x' ? '← 拖曳預覽圖片調整水平位置 →' : '↑ 拖曳預覽圖片調整垂直位置 ↓';
-    }
-  } else {
-    dom.resizeNotice.textContent = '原圖寬度 ' + w + 'px < ' + TARGET_W + 'px，僅壓縮不縮放';
-    state.needsCrop = false;
+  var small = isSmallSource();
+  dom.resizeNotice.textContent = small
+    ? '原圖 ' + w + ' x ' + h + ' 小於 ' + TARGET_W + ' x ' + TARGET_H + '，放大後會變模糊，建議換一張較大的圖'
+    : '原圖 ' + w + ' x ' + h + ' → 等比縮放填滿 ' + TARGET_W + ' x ' + TARGET_H;
+  dom.resizeNotice.className = 'notice ' + (small ? 'notice-amber' : 'notice-teal');
+
+  var targetR = TARGET_W / TARGET_H;
+  var imgR = w / h;
+  state.cropOff = 0.5;
+  state.needsCrop = Math.abs(imgR - targetR) >= 0.02;
+  if (state.needsCrop) {
+    state.cropDir = imgR > targetR ? 'x' : 'y';
+    dom.cropHint.textContent =
+      state.cropDir === 'x' ? '← 拖曳預覽圖片調整水平位置 →' : '↑ 拖曳預覽圖片調整垂直位置 ↓';
   }
 
   dom.optionsCard.classList.remove('hidden');
+}
+
+function isSmallSource() {
+  return state.srcImg.naturalWidth < TARGET_W || state.srcImg.naturalHeight < TARGET_H;
+}
+
+function slugify(s) {
+  return s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
+}
+
+function refreshNameHint() {
+  dom.nameHint.classList.toggle('hidden', !GENERIC_NAME.test(slugify(dom.txtName.value)));
 }
 
 /* ───── Canvas Drag (crop) ───── */
@@ -572,8 +607,6 @@ function onOptChange() {
     dom.chkLogo.checked = false;
     return;
   }
-  var fmt = dom.selFmt.value;
-  dom.pngWarn.classList.toggle('hidden', fmt !== 'image/png');
   scheduleUpdate();
 }
 
@@ -587,26 +620,25 @@ function drawCanvas(skipSharpen) {
   if (!state.srcImg) return;
   var w = state.srcImg.naturalWidth, h = state.srcImg.naturalHeight;
 
-  if (w >= TARGET_W) {
-    dom.cvs.width = TARGET_W;
-    dom.cvs.height = TARGET_H;
-    dom.ctx.imageSmoothingEnabled = true;
-    dom.ctx.imageSmoothingQuality = 'high';
-    var tR = TARGET_W / TARGET_H;
-    var iR = w / h;
-    var sx, sy, sw, sh;
-    if (iR > tR) {
-      sh = h; sw = h * tR; sy = 0; sx = (w - sw) * state.cropOff;
-    } else {
-      sw = w; sh = w / tR; sx = 0; sy = (h - sh) * state.cropOff;
-    }
-    dom.ctx.drawImage(state.srcImg, sx, sy, sw, sh, 0, 0, TARGET_W, TARGET_H);
-  } else {
-    dom.cvs.width = w; dom.cvs.height = h;
-    dom.ctx.drawImage(state.srcImg, 0, 0);
+  dom.cvs.width = TARGET_W;
+  dom.cvs.height = TARGET_H;
+  dom.ctx.imageSmoothingEnabled = true;
+  dom.ctx.imageSmoothingQuality = 'high';
+  if (getFormat() === 'image/jpeg') {
+    dom.ctx.fillStyle = '#fff';
+    dom.ctx.fillRect(0, 0, TARGET_W, TARGET_H);
   }
+  var tR = TARGET_W / TARGET_H;
+  var iR = w / h;
+  var sx, sy, sw, sh;
+  if (iR > tR) {
+    sh = h; sw = h * tR; sy = 0; sx = (w - sw) * state.cropOff;
+  } else {
+    sw = w; sh = w / tR; sx = 0; sy = (h - sh) * state.cropOff;
+  }
+  dom.ctx.drawImage(state.srcImg, sx, sy, sw, sh, 0, 0, TARGET_W, TARGET_H);
 
-  if (!skipSharpen && dom.chkSharpen.checked && w >= TARGET_W) {
+  if (!skipSharpen && dom.chkSharpen.checked && !isSmallSource()) {
     applySharpen(dom.ctx, dom.cvs.width, dom.cvs.height, SHARPEN_STRENGTH);
   }
 
@@ -633,6 +665,7 @@ async function render() {
   try {
     var fmt = getFormat();
     var blob = await compress(dom.cvs, fmt);
+    if (!state.srcImg) return;
     if (!blob) {
       alert('圖片壓縮失敗，請嘗試其他輸出格式');
       return;
@@ -642,14 +675,33 @@ async function render() {
     dom.pvDim.textContent = dom.cvs.width + ' x ' + dom.cvs.height + ' px';
     dom.pvSize.textContent = fmtSize(blob.size);
 
+    var over = blob.size > MAX_BYTES;
+    dom.sizeWarn.classList.toggle('hidden', !over);
+    if (over) {
+      dom.sizeWarn.textContent = '超過 150KB 目標。' + (blob.type === 'image/png'
+        ? 'PNG 無法靠降低品質壓縮，建議改選 WebP 或 JPEG。'
+        : '已壓到最低品質，建議換一張細節較少的圖。');
+    }
+
     var pct = ((1 - blob.size / state.srcFile.size) * 100);
-    if (pct > 0) {
+    if (over) {
+      dom.pvSaved.textContent = '超過 150KB';
+      dom.pvSaved.className = 'warn';
+    } else if (pct > 0) {
       dom.pvSaved.textContent = '節省 ' + pct.toFixed(0) + '%';
       dom.pvSaved.className = 'saved';
     } else {
       dom.pvSaved.textContent = '大小增加 ' + Math.abs(pct).toFixed(0) + '%';
       dom.pvSaved.className = 'warn';
     }
+
+    // 把壓縮後的成品畫回預覽，讓畫質損失看得見
+    var bmp = await createImageBitmap(blob);
+    if (state.srcImg && !state.isDragging) {
+      dom.ctx.clearRect(0, 0, TARGET_W, TARGET_H);
+      dom.ctx.drawImage(bmp, 0, 0);
+    }
+    bmp.close();
   } finally {
     state.busy = false;
     if (state.pendingRender) {
@@ -694,12 +746,12 @@ function applySharpen(ctx, w, h, strength) {
 
 /* ───── Compression ───── */
 function getFormat() {
-  var sel = dom.selFmt.value;
-  return sel === 'original' ? (state.srcFile.type || 'image/jpeg') : sel;
+  var fmt = dom.selFmt.value === 'original' ? state.srcFile.type : dom.selFmt.value;
+  return EXT[fmt] && (fmt !== 'image/webp' || CAN_WEBP) ? fmt : DEFAULT_FMT;
 }
 
-function getExt(fmt) {
-  return { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }[fmt] || '.jpg';
+function outFileName() {
+  return (slugify(dom.txtName.value) || 'image') + EXT[state.outBlob.type];
 }
 
 async function compress(cvs, fmt) {
@@ -731,14 +783,38 @@ function toBlobP(cvs, type, q) {
 /* ───── Download ───── */
 function download() {
   if (!state.outBlob) return;
-  var name = dom.txtName.value.trim() || 'image';
-  var ext = getExt(getFormat());
   var url = URL.createObjectURL(state.outBlob);
   var a = document.createElement('a');
-  a.href = url; a.download = name + ext;
+  a.href = url; a.download = outFileName();
   document.body.appendChild(a); a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/* ───── Copy <img> tag ───── */
+async function copyImgTag() {
+  if (!state.outBlob) return;
+  var alt = dom.txtAlt.value.trim();
+  if (!alt) {
+    alert('請先填寫替代文字（alt）');
+    dom.txtAlt.focus();
+    return;
+  }
+  var img = document.createElement('img');
+  img.setAttribute('src', outFileName());
+  img.setAttribute('alt', alt);
+  img.setAttribute('width', TARGET_W);
+  img.setAttribute('height', TARGET_H);
+  try {
+    await navigator.clipboard.writeText(img.outerHTML);
+  } catch(e) {
+    alert('無法存取剪貼簿，請手動複製：\n' + img.outerHTML);
+    return;
+  }
+  var label = dom.copyBtn.textContent;
+  if (label === '已複製') return;
+  dom.copyBtn.textContent = '已複製';
+  setTimeout(function() { dom.copyBtn.textContent = label; }, 1500);
 }
 
 /* ───── Reset ───── */
@@ -755,8 +831,7 @@ function reset() {
   dom.fileInput.value = '';
   dom.chkSharpen.checked = true;
   dom.chkLogo.checked = false;
-  dom.selFmt.value = 'original';
-  dom.pngWarn.classList.add('hidden');
+  dom.selFmt.value = DEFAULT_FMT;
 }
 
 /* ───── Util ───── */
