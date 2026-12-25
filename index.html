@@ -121,9 +121,6 @@ body{
 
 .field-hint{font-size:12px;color:#b45309}
 .size-warn{margin:16px 0 0}
-.alt-box{margin-top:20px;padding:18px 20px;background:#f0fdfb;border:1px solid #c9efe9;border-radius:14px}
-.alt-row{display:flex;gap:10px;flex-wrap:wrap}
-.alt-row input[type=text]{flex:1;min-width:200px}
 
 /* ── Checkbox ── */
 .chk-row{display:flex;align-items:center;gap:10px;margin-bottom:12px}
@@ -201,7 +198,6 @@ body{
     <span class="pill"><span class="pill-check">✓</span> LOGO 疊加</span>
     <span class="pill"><span class="pill-check">✓</span> WebP 輸出</span>
     <span class="pill"><span class="pill-check">✓</span> SEO 檔名整理</span>
-    <span class="pill"><span class="pill-check">✓</span> alt 替代文字</span>
   </div>
 </div>
 
@@ -305,13 +301,6 @@ body{
       <span id="pvSaved"></span>
     </div>
     <div id="sizeWarn" class="notice notice-amber size-warn hidden"></div>
-    <div class="alt-box opt-group">
-      <label for="txtAlt">替代文字（alt）：上傳到後台後，貼到圖片的「替代文字」欄位</label>
-      <div class="alt-row">
-        <input type="text" id="txtAlt" placeholder="描述圖片內容，例：台北 101 夜景與信義區街道">
-        <button class="btn btn-teal" id="copyBtn">複製 alt 文字</button>
-      </div>
-    </div>
     <div class="actions">
       <button class="btn btn-download" id="dlBtn">下載圖片</button>
       <button class="btn btn-outline" id="resetBtn">處理另一張</button>
@@ -361,11 +350,11 @@ function cacheDom() {
   var ids = [
     'logoInput','logoUploadBtn','logoRemoveBtn','logoBadge','logoThumb','logoStatus',
     'uploadZone','fileInput',
-    'optionsCard','origDim','origSize','origFmt','txtName','nameHint','txtAlt','resizeNotice',
+    'optionsCard','origDim','origSize','origFmt','txtName','nameHint','resizeNotice',
     'chkSharpen','chkLogo','selFmt',
     'previewCard','previewWrap','cvs','cropHint',
     'pvDim','pvSize','pvSaved','sizeWarn',
-    'dlBtn','copyBtn','resetBtn'
+    'dlBtn','resetBtn'
   ];
   ids.forEach(function(id) { dom[id] = document.getElementById(id); });
   dom.ctx = dom.cvs.getContext('2d');
@@ -428,7 +417,6 @@ function bindEvents() {
 
   // Actions
   dom.dlBtn.addEventListener('click', download);
-  dom.copyBtn.addEventListener('click', copyAlt);
   dom.resetBtn.addEventListener('click', reset);
 }
 
@@ -533,7 +521,6 @@ function showOptions() {
 
   dom.txtName.value = slugify((state.srcFile.name || '').replace(/\.[^.]+$/, ''));
   refreshNameHint();
-  dom.txtAlt.value = '';
 
   var small = isSmallSource();
   dom.resizeNotice.textContent = small
@@ -797,25 +784,6 @@ function download() {
   document.body.appendChild(a); a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
-}
-
-/* ───── Copy alt ───── */
-async function copyAlt() {
-  var alt = dom.txtAlt.value.trim();
-  if (!alt) {
-    alert('請先填寫替代文字（alt）');
-    dom.txtAlt.focus();
-    return;
-  }
-  try {
-    await navigator.clipboard.writeText(alt);
-  } catch(e) {
-    dom.txtAlt.select();
-    alert('無法存取剪貼簿，已選取文字，請按 ⌘C / Ctrl+C 複製');
-    return;
-  }
-  dom.copyBtn.textContent = '已複製';
-  setTimeout(function() { dom.copyBtn.textContent = '複製 alt 文字'; }, 1500);
 }
 
 /* ───── Reset ───── */
