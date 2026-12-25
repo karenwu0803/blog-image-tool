@@ -39,10 +39,10 @@
 
 ## Image Processing Logic
 
-1. 寬度 >= 800px：縮放填滿 800x450（object-fit: cover），可拖曳調整裁切位置
-2. 寬度 < 800px：僅壓縮，不縮放
+1. 一律輸出 800x450（object-fit: cover），可拖曳調整裁切位置
+2. 原圖小於 800x450：仍放大填滿，但顯示模糊警告且不銳化
 3. 壓縮策略：二分搜尋 quality 參數（0.2–0.92）逼近 150KB 目標
-4. PNG 無 quality 參數，直接輸出
+4. 預設輸出 WebP（瀏覽器不支援編碼時改用 JPEG）；PNG 無 quality 參數，直接輸出，超過 150KB 會警告
 5. 銳化：3x3 unsharp mask 卷積核
 
 ## Development
